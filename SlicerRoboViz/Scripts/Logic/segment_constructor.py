@@ -115,6 +115,9 @@ class StateParser:
         return waypoint_data
 
 class WaypointFitter:
+    # Spline parameters closer than this are treated as the same sample.
+    U_MERGE_TOL = 1e-9
+
     def __init__(self):
         self.cached_waypoints = None
         self.cached_tck = None
@@ -417,6 +420,11 @@ class WaypointFitter:
             transport_u = np.unique(
                 np.concatenate((transport_u, requested_u, np.array([0.0])))
             )
+            # np.unique keeps values that differ only by floating-point error
+            # (e.g. 3/11 vs 27/99); such near-coincident samples make the
+            # double-reflection frame degenerate. Keep one value per cluster.
+            keep = np.concatenate(([True], np.diff(transport_u) > self.U_MERGE_TOL))
+            transport_u = transport_u[keep]
         else:
             transport_u = np.array([0.0])
 
@@ -458,7 +466,15 @@ class WaypointFitter:
         )
         rotation_matrices = transported_frames @ base_frame.T
 
-        requested_indices = np.searchsorted(transport_u, requested_u)
+        # Map each request to its nearest kept sample, so requests merged above
+        # share the pose of that sample.
+        right = np.clip(np.searchsorted(transport_u, requested_u), 1, transport_u.size - 1)
+        left = right - 1
+        requested_indices = np.where(
+            np.abs(transport_u[left] - requested_u) <= np.abs(transport_u[right] - requested_u),
+            left,
+            right,
+        ) if transport_u.size > 1 else np.zeros(requested_u.size, dtype=int)
         point_centers = transport_centers[requested_indices]
         requested_rotations = rotation_matrices[requested_indices]
         euler_directions = R.from_matrix(requested_rotations).as_euler(

@@ -265,7 +265,30 @@ class SlicerRoboVizLogic(ScriptedLoadableModuleLogic):
         parameter_node = slicer.mrmlScene.AddNewNodeByClass('vtkMRMLScriptedModuleNode')
         parameter_node.SetName("SRVRobotsNode")
         self.robot_node = RobotNode(parameter_node)
-        
+        self.setViewUpdateRateToScreenRefresh()
+
+    @staticmethod
+    def setViewUpdateRateToScreenRefresh(fallback_hz: float = 60.0) -> float:
+        """Raise the 3D views' render-rate cap to the fastest screen refresh rate.
+
+        Slicer's 3D views (ctkVTKAbstractView) skip renders above
+        ``maximumUpdateRate``, 60 Hz by default, so robot updates faster than
+        that would not all be drawn. Returns the rate applied.
+        """
+        try:
+            rates = [s.refreshRate for s in slicer.app.screens()]
+        except Exception:
+            rates = []
+        rates = [r for r in rates if r and r > 0]
+        rate = max(rates) if rates else fallback_hz
+        layout_manager = slicer.app.layoutManager()
+        if layout_manager is not None:
+            for i in range(layout_manager.threeDViewCount):
+                view = layout_manager.threeDWidget(i).threeDView()
+                if view.maximumUpdateRate < rate:
+                    view.maximumUpdateRate = rate
+        return rate
+
 
 
     def _getRobotNameFromPath(self, path: str) -> Optional[str]:
@@ -287,7 +310,9 @@ class SlicerRoboVizLogic(ScriptedLoadableModuleLogic):
     
 
     def loadRobot(self, urdf_file_path: str, robot_number: int) -> bool:
-        """Load a robot from a URDF file and render it in the scene."""    
+        """Load a robot from a URDF file and render it in the scene."""
+        # 3D views may have been added since the logic was created.
+        self.setViewUpdateRateToScreenRefresh()
         # try:
         if not self.__getRobotFromNumber(robot_number): #TODO update the exisiting robot
             
